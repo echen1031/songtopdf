@@ -158,14 +158,7 @@ module Songbase
       end
 
       if line.include?("[")
-        segs  = parse_segments(line)
-        inner = segs.each_with_index.map do |seg, idx|
-          # A segment is "tight" (no trailing gap) when its text has no trailing
-          # whitespace AND a next segment follows — i.e. the chord sits mid-word.
-          next_seg = segs[idx + 1]
-          tight = next_seg && seg.text.to_s != "" && !seg.text.match?(/[ \t]\z/)
-          render_segment(seg, tight: tight)
-        end.join
+        inner = render_wrap_groups(parse_segments(line))
         return %(<div class="lyric-line chord-line">#{prefix}#{inner}</div>\n)
       end
 
@@ -192,11 +185,66 @@ module Songbase
           k = i
           k += 1 while k < n && line[k] != "["
           text = line[i...k]
-          segs << Segment.new(chord: nil, text: text) if text.present?
+          segs << Segment.new(chord: nil, text: text) unless text.empty?
           i = k
         end
       end
       segs
+    end
+
+    # Split a chord segment on word boundaries so long lines wrap between words,
+    # but keep the chord on the first word of the segment (including a leading space).
+    def wrap_parts(text)
+      raw = text.to_s
+      return [""] if raw.empty?
+
+      raw.scan(/\s*[^\s]+(?:\s+)?|\s+/)
+    end
+
+    def wrap_atoms(segs)
+      atoms = []
+      segs.each do |seg|
+        parts = wrap_parts(seg.text)
+        parts.each_with_index do |part, idx|
+          chord = idx.zero? ? seg.chord : nil
+          atoms << Segment.new(chord: chord, text: part)
+        end
+      end
+      atoms
+    end
+
+    def mid_word?(atom, nxt)
+      nxt &&
+        atom.text.to_s != "" &&
+        !atom.text.match?(/[ \t]\z/) &&
+        !nxt.text.to_s.match?(/\A[ \t]/)
+    end
+
+    def wrap_groups(atoms)
+      groups = []
+      buf = []
+      atoms.each_with_index do |atom, idx|
+        buf << atom
+        unless mid_word?(atom, atoms[idx + 1])
+          groups << buf
+          buf = []
+        end
+      end
+      groups << buf if buf.any?
+      groups
+    end
+
+    def render_wrap_groups(segs)
+      wrap_groups(wrap_atoms(segs)).map do |group|
+        inner = group.each_with_index.map do |atom, idx|
+          render_segment(atom, tight: mid_word?(atom, group[idx + 1]))
+        end.join
+        if group.size > 1
+          %(<span class="cw-word">#{inner}</span>)
+        else
+          inner
+        end
+      end.join
     end
 
     def render_segment(seg, tight: false)
@@ -206,19 +254,30 @@ module Songbase
         h(seg.chord)
       end
       # Keep lyric row height when a chord has no following text on the same line (e.g. "[G]be[C]\n")
-      text_inner = if seg.text.present?
-        h(seg.text)
-      elsif seg.chord.nil? || seg.chord.empty?
-        ""
-      else
-        "&nbsp;"
-      end
+      text_inner = lyric_text_html(seg.text, reserve_height: !(seg.chord.nil? || seg.chord.empty?))
       css = tight ? "cw cw-tight" : "cw"
       %(<span class="#{css}"><span class="ch">#{chord_inner}</span><span class="txt">#{text_inner}</span></span>)
     end
 
     def h(str)
       ERB::Util.html_escape(str)
+    end
+
+    # Flex items collapse ordinary leading spaces, which would eat the gap after
+    # a chord like "[Em] Lord". Keep that whitespace as &nbsp;.
+    # Do not use String#present? — a space-only string is meaningful here.
+    def lyric_text_html(text, reserve_height:)
+      raw = text.to_s
+      if raw.empty?
+        return reserve_height ? "&nbsp;" : ""
+      end
+      if raw.match?(/\A[ \t]+\z/)
+        return "&nbsp;" * raw.length
+      end
+
+      leading = raw[/\A[ \t]+/].to_s
+      rest = raw[leading.length..]
+      ("&nbsp;" * leading.length) + h(rest)
     end
   end
 end

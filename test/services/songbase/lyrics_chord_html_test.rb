@@ -52,6 +52,40 @@ module Songbase
       assert_includes html, ">C<"
     end
 
+    test "space immediately after a chord is preserved" do
+      html = Songbase::LyricsChordHtml.build("[G]the[Em] Lord")
+      assert_includes html, ">the<"
+      assert_includes html, "&nbsp;Lord"
+    end
+
+    test "space-only text between chords is preserved" do
+      html = Songbase::LyricsChordHtml.build("[Em] [G]word")
+      assert_includes html, "&nbsp;"
+      assert_includes html, ">word<"
+    end
+
+    test "mid-word chords wrap as one word unit" do
+      html = Songbase::LyricsChordHtml.build("the B[G]ridegroom")
+      assert_includes html, 'class="cw-word"'
+      assert_includes html, ">B<"
+      assert_includes html, ">ridegroom<"
+
+      html = Songbase::LyricsChordHtml.build("one with H[Am]im.")
+      assert_includes html, 'class="cw-word"'
+      assert_includes html, ">H<"
+      assert_includes html, ">im.<"
+
+      html = Songbase::LyricsChordHtml.build("sancti[F]fied")
+      assert_includes html, 'class="cw-word"'
+      assert_includes html, ">sancti<"
+      assert_includes html, ">fied<"
+    end
+
+    test "separate words are not glued into one wrap unit" do
+      html = Songbase::LyricsChordHtml.build("[G]Christ [C]has come")
+      assert_not html.include?("cw-word")
+    end
+
     test "stanza merges with plain first line" do
       html = Songbase::LyricsChordHtml.build("2\nPlain verse")
       assert_includes html, 'class="stanza-inline">2.<'
